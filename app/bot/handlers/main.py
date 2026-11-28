@@ -174,7 +174,6 @@ def _main_menu(lang: str, is_premium: bool) -> InlineKeyboardMarkup:
 
 # ─── /start ──────────────────────────────────────────────────────
 
-@router.message(CommandStart())
 def start_payload(text: str | None) -> str:
     """'/start wl_abc' → 'wl_abc'; лише символи, дозволені Telegram для deep link (A-Z a-z 0-9 _ -)."""
     parts = (text or "").split(maxsplit=1)
@@ -184,6 +183,7 @@ def start_payload(text: str | None) -> str:
     return payload if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", payload) else ""
 
 
+@router.message(CommandStart())
 async def cmd_start(message: Message) -> None:
     if not message.from_user:
         return

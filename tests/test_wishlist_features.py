@@ -175,6 +175,24 @@ async def test_photo_with_link_in_caption(db, dispatch, monkeypatch):
     assert any("Фен" in x.text for x in sent if x.kind == "edit")
 
 
+async def test_start_through_dispatcher_greets(db, dispatch):
+    """Регресія 28.11: декоратор /start висів на start_payload — бот мовчав на /start (тести кликали cmd_start напряму)."""
+    with capture_bot() as sent:
+        await dispatch(1, "/start")
+    assert sent, "на /start бот нічого не відповів"
+    async with get_session() as s:
+        assert (await s.execute(select(User).where(User.telegram_id == 1))).scalar_one_or_none()
+
+
+def test_every_registered_handler_is_async():
+    """Синхронна функція під @router.* не обробник: aiogram кличе її в потоці з Message замість аргументів."""
+    import inspect
+    for r in (h.router, wl.router, inbox_mod.router):
+        for observer in r.observers.values():
+            for handler in observer.handlers:
+                assert inspect.iscoroutinefunction(handler.callback), f"{r.name}: {handler.callback.__qualname__}"
+
+
 async def test_feedback_with_link_stays_feedback(db, dispatch, monkeypatch):
     """Режим фідбеку має пріоритет: посилання в тексті відгуку — це відгук, а не новий товар."""
     scrape = AsyncMock()
