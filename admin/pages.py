@@ -140,10 +140,14 @@ def _render_password_step(container, notice: str = "") -> None:
             if not u or not p:
                 error.text = at("login_empty")
                 return
-            locked = auth.is_locked(u, ip) or await auth.db_lock_remaining(u)
+            # Блок на (логін, IP) зупиняє перебір з одного пристрою. Блок у БД (на логін з будь-якого IP) не
+            # пускає неправильні паролі, але правильний пропускає далі, до 2FA: інакше будь-хто з мережі
+            # міг би безкінечно тримати власника поза адмінкою, просто вводячи сміття.
+            locked = auth.is_locked(u, ip)
             if locked:
                 error.text = at("login_locked", minutes=locked // 60 + 1)
                 return
+            db_locked = await auth.db_lock_remaining(u)
             btn.props("loading")
             try:
                 admin = await auth.authenticate(u, p)
@@ -152,12 +156,12 @@ def _render_password_step(container, notice: str = "") -> None:
             if not admin:
                 auth.register_failure(u, ip)
                 await auth.db_register_failure(u)
-                error.text = at("login_invalid")
+                error.text = at("login_locked", minutes=db_locked // 60 + 1) if db_locked else at("login_invalid")
                 return
-            auth.register_success(u, ip)
-            await auth.db_register_success(admin.id)
 
             if not ctx().settings.ADMIN_2FA_ENABLED:
+                auth.register_success(u, ip)
+                await auth.db_register_success(admin.id)
                 await auth.login_session(admin.id)
                 await auth.mark_logged_in(admin.id)
                 ui.navigate.to(auth.safe_next_path(app.storage.user.pop("referrer_path", "/")))
@@ -186,8 +190,18 @@ def _render_code_step(container, pending: dict) -> None:
         error = ui.label().classes("pg-danger").style("font-size:13px; min-height:18px")
 
         async def submit() -> None:
+            ip = _client_ip()
+            if auth.is_locked(pending["username"], ip):
+                app.storage.user.pop("pending_2fa", None)
+                auth.drop_2fa(pending["id"])
+                _render_password_step(container, notice=at("login_locked", minutes=auth.is_locked(pending["username"], ip) // 60 + 1))
+                return
             ok, msg = auth.verify_2fa(pending["id"], code.value or "")
             if not ok:
+                # Невірний код рахується як невдала спроба входу: лічильники скидаються лише після коду,
+                # тож знаючи пароль не можна перебирати коди нескінченними колами «пароль → 5 кодів».
+                auth.register_failure(pending["username"], ip)
+                await auth.db_register_failure(pending["username"])
                 if "заново" in msg:
                     # Код прострочений / забагато спроб: назад на крок 1, але з поясненням
                     app.storage.user.pop("pending_2fa", None)
@@ -196,6 +210,8 @@ def _render_code_step(container, pending: dict) -> None:
                 error.text = _auth_message(msg)
                 return
             app.storage.user.pop("pending_2fa", None)
+            auth.register_success(pending["username"], ip)
+            await auth.db_register_success(pending["id"])
             await auth.login_session(pending["id"])
             await auth.mark_logged_in(pending["id"])
             ui.navigate.to(auth.safe_next_path(app.storage.user.pop("referrer_path", "/")))

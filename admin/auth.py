@@ -188,6 +188,10 @@ def verify_2fa(admin_id: str, code: str) -> tuple[bool, str]:
     return True, "OK"
 
 
+def drop_2fa(admin_id: str) -> None:
+    _pending.pop(admin_id, None)
+
+
 # ─── Сесія ───────────────────────────────────────────────────────
 
 OWNER = "owner"
