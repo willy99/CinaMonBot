@@ -53,6 +53,9 @@ SELECTOR_STORE_PATH = Path("selector_store.json")
 HTML_SAMPLE_SIZE = 15_000
 # Тіла більші за це не читаємо (сторінка товару — це сотні КБ, не мегабайти)
 MAX_BODY_BYTES = 5 * 1024 * 1024
+# Загальний ліміт на один GET (з'єднання + заголовки + тіло). Таймаут httpx рахується на кожне читання окремо,
+# тож сервер, що віддає по байту раз на 14 с, тримав би слот перевірки днями й зупиняв перевірки всім.
+FETCH_DEADLINE_SECONDS = 30.0
 # Заголовок сторінки-заглушки антибота (Cloudflare, Akamai, капчі)
 _BOT_WALL_RE = re.compile(
     r"just a moment|access denied|captcha|are you a human|attention required|robot or human|verify you are human",
@@ -384,6 +387,8 @@ def get_http_client() -> httpx.AsyncClient:
             follow_redirects=True,
             headers=BROWSER_HEADERS,
             event_hooks={"request": [netguard.httpx_request_hook]},   # SSRF: кожен запит і редирект
+            # SSRF через DNS rebinding: з'єднуємося лише з адресою, яку щойно перевірили
+            transport=netguard.pinned_transport(http2=False),
         )
     return _http_client
 
@@ -532,7 +537,8 @@ class AbstractScraper(ABC):
                     logger.warning("bot_wall", domain=self.domain, url=canonical)
                     return ScrapeError(url=canonical, reason="blocked"), False, True
 
-                result = self._parse(fetched, canonical)
+                # lxml на сторінці до 5 МБ — секунди CPU; у потоці, щоб не зупиняти бота
+                result = await asyncio.to_thread(self._parse, fetched, canonical)
 
                 # Якщо не вдалось розпарсити — запускаємо self-heal
                 if isinstance(result, ScrapeError) and result.reason == "parse_failed":
@@ -553,6 +559,10 @@ class AbstractScraper(ABC):
                 if e.status == 429 and attempt < rt.cached("SCRAPE_MAX_RETRIES"):
                     await _sleep(30 * attempt)
                     continue
+            except netguard.ForbiddenTarget:
+                # Ім'я пройшло перевірку, а при з'єднанні вже вело на внутрішню адресу (DNS rebinding)
+                logger.warning("forbidden_target_on_connect", domain=self.domain)
+                return ScrapeError(url=canonical, reason="forbidden_target"), False, False
             except httpx.HTTPStatusError as e:
                 last_reason = "max_retries_exceeded"
                 logger.warning("http_error", domain=self.domain, status=e.response.status_code, attempt=attempt)
@@ -597,7 +607,7 @@ class AbstractScraper(ABC):
                 logger.warning("body_too_large", domain=self.domain, read=len(html), rendered=True)
                 return ScrapeError(url=canonical, reason="parse_failed"), False
 
-            result = self._parse(html, canonical)
+            result = await asyncio.to_thread(self._parse, html, canonical)
             healed = False
             if isinstance(result, ScrapeError) and result.reason == "parse_failed":
                 healed_result = await self._try_heal(html, canonical)
@@ -621,6 +631,14 @@ class AbstractScraper(ABC):
         GET сторінки потоком: обриваємо тіла > MAX_BODY_BYTES і не-HTML.
         404/410 → not_found; 401/403/429 → _BlockedStatus (повтор); інші 4xx/5xx → HTTPStatusError.
         """
+        try:
+            async with asyncio.timeout(FETCH_DEADLINE_SECONDS):
+                return await self._fetch_html_unbounded(url)
+        except TimeoutError:
+            logger.warning("fetch_deadline", domain=self.domain, seconds=FETCH_DEADLINE_SECONDS)
+            raise httpx.ReadTimeout(f"no complete response in {FETCH_DEADLINE_SECONDS:.0f} s") from None
+
+    async def _fetch_html_unbounded(self, url: str) -> str | ScrapeError:
         client = get_http_client()
         async with client.stream("GET", url) as response:
             status = response.status_code

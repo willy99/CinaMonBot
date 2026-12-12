@@ -245,6 +245,7 @@ _T: dict[str, dict[str, str]] = {
             "<i>Просто встав посилання на сторінку товару — можна одразу кілька або файл .txt зі списком</i>"
         ),
         "not_a_url": "❌ Це не схоже на посилання. Встав URL сторінки товару (починається з http).",
+        "too_many_trackers": "⚠️ У тебе вже {limit} товарів — це максимум. Видали непотрібні в /list, щоб додати нові.",
         "site_needs_js": (
             "⚠️ <b>{name}</b> поки що не підтримується: сторінка підвантажує ціну скриптами, "
             "і я її не бачу. Працюю над цим — спробуй інший магазин (/sites)."
@@ -710,6 +711,7 @@ _T: dict[str, dict[str, str]] = {
             "<i>Just paste the link to the product page — several links or a .txt file with a list work too</i>"
         ),
         "not_a_url": "❌ That doesn't look like a link. Paste the product page URL (starting with http).",
+        "too_many_trackers": "⚠️ You already track {limit} items, which is the maximum. Remove some in /list to add new ones.",
         "site_needs_js": (
             "⚠️ <b>{name}</b> isn't supported yet: the page loads its price with scripts "
             "that I can't see. Working on it — try another shop (/sites)."

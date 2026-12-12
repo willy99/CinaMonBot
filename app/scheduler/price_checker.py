@@ -36,6 +36,9 @@ from app.services.scrapers.scrape_log import prune_scrape_log
 from app.i18n import t, fmt_money, fmt_percent
 from app.scheduler.digest import send_weekly_digests
 
+# Одна перевірка трекера (з повторами, паузами домену і рендером) — не довше, ніж це.
+TRACKER_CHECK_DEADLINE = 240
+
 logger = structlog.get_logger(__name__)
 
 # Глобальний scheduler — один на весь процес
@@ -308,7 +311,11 @@ async def _dispatch_price_checks(bot) -> None:
                 return
             async with semaphore:
                 try:
-                    await check_single_price(tracker, bot)
+                    # Запобіжник поверх лімітів у скрапері: одна перевірка не може тримати слот вічно
+                    async with asyncio.timeout(TRACKER_CHECK_DEADLINE):
+                        await check_single_price(tracker, bot)
+                except TimeoutError:
+                    logger.error("tracker_check_deadline", tracker_id=tracker.id, seconds=TRACKER_CHECK_DEADLINE)
                 except Exception as e:
                     logger.error("tracker_check_failed", tracker_id=tracker.id, error=str(e))
 

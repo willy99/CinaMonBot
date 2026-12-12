@@ -33,6 +33,8 @@ from aiogram.types import (
     Message,
 )
 from html import escape as html_escape
+
+from app.services.limits import HARD_MAX_TRACKERS
 import structlog
 
 from app.bot.keyboards import (
@@ -196,7 +198,7 @@ async def cmd_start(message: Message) -> None:
         return
     user = await get_or_create_user(message.from_user, source=payload[:32] or None)
     lang = user.lang
-    name = message.from_user.first_name or t(lang, "default_name")
+    name = html_escape(message.from_user.first_name or t(lang, "default_name"), quote=False)
 
     # Статус плану: або активний Premium, або опис тарифів
     if user.is_premium:
@@ -362,6 +364,10 @@ async def process_url(message: Message, state: FSMContext) -> None:
 
     # Перевірка ліміту
     count = await count_trackers(user.id)
+    if count >= HARD_MAX_TRACKERS:
+        await message.answer(t(lang, "too_many_trackers", limit=HARD_MAX_TRACKERS))
+        await state.clear()
+        return
     '''
     if not user.is_premium and count >= rt.cached("FREE_TIER_MAX_ITEMS"):
         await message.answer(
@@ -1848,7 +1854,7 @@ async def cmd_pay_premium(callback: CallbackQuery) -> None:
                 chat_id=int(settings.ADMIN_TELEGRAM_ID),
                 text=(
                     f"💰 <b>Хтось хоче Premium!</b>\n\n"
-                    f"👤 {callback.from_user.first_name} {username} [{lang}]\n"
+                    f"👤 {html_escape(callback.from_user.first_name or '', quote=False)} {username} [{lang}]\n"
                     f"🆔 Telegram ID: <code>{callback.from_user.id}</code>\n"
                     f"🔑 Ref: <code>{payment_ref}</code>\n\n"
                     f"Для активації після оплати:\n"
@@ -1906,7 +1912,7 @@ async def cmd_activate(message: Message) -> None:
 
         was_premium = user.is_premium
         until = extend_premium(user, days)
-        name = user.first_name or "Юзер"
+        name = html_escape(user.first_name or "Юзер", quote=False)
         user_lang = user.lang
         user_db_id = user.id
         until_str = fmt_date(until, user_lang)

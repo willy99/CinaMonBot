@@ -119,3 +119,55 @@ async def test_netguard_dns_failure_is_network_not_forbidden(monkeypatch):
         await netguard.check_url("https://rozetka.com.ua/x")
     assert not issubclass(netguard.HostUnresolved, netguard.ForbiddenTarget)
     await netguard.check_url("https://rozetka.com.ua/x")          # мережа повернулась — хибного кешу немає
+
+
+async def _local_server():
+    import asyncio
+
+    seen = {}
+
+    async def handle(reader, writer):
+        data = await reader.read(2048)
+        seen["request"] = data.decode(errors="replace")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    return server, server.sockets[0].getsockname()[1], seen
+
+
+async def test_netguard_pinned_transport_blocks_dns_rebinding(monkeypatch):
+    """Hook бачить публічну адресу (і кешує її), а при з'єднанні ім'я вже веде на 127.0.0.1."""
+    server, port, seen = await _local_server()
+    answers = iter([["93.184.216.34"], ["127.0.0.1"]])
+
+    async def resolve(host):
+        return next(answers)
+    monkeypatch.setattr(netguard, "_resolve", resolve)
+    netguard.clear_cache()
+    async with server, httpx.AsyncClient(transport=netguard.pinned_transport(),
+                                         event_hooks={"request": [netguard.httpx_request_hook]}) as c:
+        with pytest.raises(netguard.ForbiddenTarget):
+            await c.get(f"http://rebind.example:{port}/")
+    assert "request" not in seen
+
+
+async def test_netguard_pinned_transport_connects_to_checked_address(monkeypatch):
+    server, port, seen = await _local_server()
+
+    async def resolve(host):
+        return ["127.0.0.1"]
+    monkeypatch.setattr(netguard, "_resolve", resolve)
+    monkeypatch.setattr(netguard, "_ip_public", lambda raw: raw == "127.0.0.1")   # тест: «публічна» — лише ця
+    async with server, httpx.AsyncClient(transport=netguard.pinned_transport()) as c:
+        r = await c.get(f"http://shop.example:{port}/x")
+    assert r.text == "ok"
+    assert f"Host: shop.example:{port}" in seen["request"]
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1/", "http://[::1]/", "http://10.0.0.1/", "http://100.99.40.66:8000/"])
+async def test_netguard_pinned_transport_rejects_literal_internal(url):
+    async with httpx.AsyncClient(transport=netguard.pinned_transport()) as c:
+        with pytest.raises(netguard.ForbiddenTarget):
+            await c.get(url)

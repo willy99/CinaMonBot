@@ -319,12 +319,22 @@ class BrowserRenderer:
                 viewport=VIEWPORT,
                 extra_http_headers={"Accept-Language": accept_language},
                 java_script_enabled=True,
+                # Service worker'и й WebSocket'и йдуть повз ctx.route, тобто повз SSRF-перевірку
+                service_workers="block",
             )
             await ctx.route("**/*", self._route)
+            await ctx.route_web_socket("**/*", self._refuse_web_socket)
             self._contexts[key] = ctx
             logger.debug("browser_context_created", domain=key, locale=locale)
         self._context_used[key] = time.monotonic()
         return ctx
+
+    @staticmethod
+    async def _refuse_web_socket(ws: Any) -> None:
+        try:
+            await ws.close()
+        except Exception:  # noqa: BLE001
+            pass
 
     @staticmethod
     async def _route(route: Any) -> None:
