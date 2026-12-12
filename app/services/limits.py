@@ -24,6 +24,10 @@ from app.database.session import get_session
 
 logger = structlog.get_logger(__name__)
 
+# Жорстка межа на кількість товарів у будь-якого юзера (і Premium): кожне додавання — запит назовні,
+# тож без межі бота можна було б використовувати як ретранслятор запитів, а базу — роздувати без кінця.
+HARD_MAX_TRACKERS = 300
+
 
 async def sync_free_limit(user_id: str) -> tuple[list[PriceTracker], list[PriceTracker]]:
     """

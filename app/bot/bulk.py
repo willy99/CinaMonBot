@@ -164,7 +164,13 @@ async def bulk_add(message, user: User, urls: list[str]) -> BulkResult | None:
         res.skipped = max(0, len(urls) - BULK_MAX_ITEMS)
         progress = await message.answer(t(lang, "bulk_progress", done=0, total=len(batch)))
         last_edit = time.monotonic()
+        from app.bot.handlers.main import count_trackers
+        from app.services.limits import HARD_MAX_TRACKERS
+        room = HARD_MAX_TRACKERS - await count_trackers(user.id)
         for i, url in enumerate(batch, 1):
+            if len(res.added) >= room:
+                res.skipped += len(batch) - i + 1
+                break
             try:
                 await _add_one(user, url, res)
             except Exception as e:  # noqa: BLE001 — одне погане посилання не зупиняє імпорт
